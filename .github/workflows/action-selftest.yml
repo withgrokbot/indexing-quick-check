@@ -1,0 +1,29 @@
+name: Action self-test
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "URL to check"
+        required: false
+        default: "https://books.toscrape.com"
+
+permissions:
+  contents: read
+
+jobs:
+  quick-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run the action (problems only warn here)
+        id: qc
+        uses: ./
+        with:
+          url: ${{ inputs.url }}
+          fail-on-problem: "false"
+      - name: Show outputs
+        env:
+          PROBLEMS: ${{ steps.qc.outputs.problems }}
+          PASSED: ${{ steps.qc.outputs.passed }}
+        run: echo "passed=$PASSED problems=$PROBLEMS"

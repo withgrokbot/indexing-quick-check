@@ -1,0 +1,40 @@
+{
+  "name": "indexing-quick-check",
+  "version": "1.0.0",
+  "description": "Free indexing checks for one public URL: status and redirects, robots.txt, robots meta, canonical, sitemap and title/description. CLI and GitHub Action.",
+  "type": "module",
+  "bin": {
+    "indexing-quick-check": "bin/cli.js"
+  },
+  "exports": {
+    ".": "./src/check.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "action.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/withgrokbot/indexing-quick-check.git"
+  },
+  "homepage": "https://patchcrawl.withgrokbot.workers.dev/quick-check",
+  "keywords": [
+    "seo",
+    "indexing",
+    "robots.txt",
+    "sitemap",
+    "canonical",
+    "technical-seo",
+    "github-action"
+  ],
+  "scripts": {
+    "test": "node --test"
+  }
+}

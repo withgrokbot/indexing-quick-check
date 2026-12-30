@@ -1,0 +1,141 @@
+# Indexing Quick Check
+
+Free indexing checks for one public URL, as a command-line tool and a GitHub Action. It is the open-source version of the [PatchCrawl Indexing Quick Check](https://patchcrawl.withgrokbot.workers.dev/quick-check).
+
+Paste a URL and, in a few seconds, get six checks. Each one is marked **pass** or **problem**, with the evidence and a one-line fix.
+
+## What it checks
+
+1. **HTTP status and redirects**: the status code and the full redirect chain of the URL.
+2. **robots.txt and Googlebot access**: whether robots.txt exists and lets Googlebot fetch the URL.
+3. **robots meta and X-Robots-Tag**: `noindex`, `nofollow` or `none` directives in the page or the response headers.
+4. **Canonical tag**: present, absolute, on the same host, and pointing to the page itself.
+5. **XML sitemap**: found (from robots.txt or `/sitemap.xml`), valid, and the HTTP status of its first 20 URLs.
+6. **Title and meta description**: both present and not empty.
+
+## Install and run (CLI)
+
+Requires Node.js 18 or newer. The package is not on npm; install it from GitHub:
+
+```bash
+npx github:withgrokbot/indexing-quick-check https://example.com
+```
+
+Or clone it:
+
+```bash
+git clone https://github.com/withgrokbot/indexing-quick-check.git
+cd indexing-quick-check
+node bin/cli.js https://example.com
+```
+
+Options:
+
+| Option | Meaning |
+|---|---|
+| `--json` | Print the full result as JSON. |
+| `--warn-only` | Always exit 0 when the check ran, even if problems were found. |
+| `--no-color` | Plain output (the `NO_COLOR` environment variable also works). |
+| `--budget <ms>` | Total time budget for the check (default 9000, max 60000). |
+| `-h`, `--help` | Show help. |
+| `-v`, `--version` | Show the version. |
+
+Exit codes: `0` when every check passed (or with `--warn-only`), `1` when at least one problem was found, `2` for a usage error or a URL that cannot be checked.
+
+### Example output
+
+```text
+$ npx github:withgrokbot/indexing-quick-check https://books.toscrape.com --no-color
+Indexing Quick Check: https://books.toscrape.com/
+
+PASS     1. HTTP status and redirects
+         The URL returned HTTP 200 with no redirects.
+
+PASS     2. robots.txt and Googlebot access
+         No robots.txt found (HTTP 404). Google treats a missing robots.txt as allowing all
+         crawlers.
+         Fix: Optional: add a robots.txt that lists your sitemap.
+
+PASS     3. robots meta and X-Robots-Tag
+         No noindex or nofollow directive found. Meta robots: robots: "NOARCHIVE,NOCACHE". No
+         X-Robots-Tag header.
+
+PROBLEM  4. Canonical tag
+         No <link rel="canonical"> tag found in the HTML.
+         Fix: Add <link rel="canonical" href="https://books.toscrape.com/"> (absolute URL) to the
+         page head.
+
+PROBLEM  5. XML sitemap
+         No readable sitemap found (default location tried).
+         https://books.toscrape.com/sitemap.xml → HTTP 404.
+         Fix: Publish an XML sitemap at books.toscrape.com/sitemap.xml and add "Sitemap:
+         https://books.toscrape.com/sitemap.xml" to robots.txt.
+
+PROBLEM  6. Title and meta description
+         Title present (40 characters): "All products | Books to Scrape - Sandbox". A meta
+         description tag is present but empty.
+         Fix: Add <meta name="description" content="…"> to the page head.
+
+3 problems found, 3 of 6 checks passed.
+```
+
+books.toscrape.com is a public demo site, used here only as an example.
+
+## GitHub Action
+
+```yaml
+name: Indexing Quick Check
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  quick-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: withgrokbot/indexing-quick-check@v1
+        with:
+          url: https://example.com
+          fail-on-problem: "true"   # set to "false" to only add warnings
+```
+
+| Input | Default | Meaning |
+|---|---|---|
+| `url` | required | Public `http://` or `https://` URL to check. |
+| `fail-on-problem` | `true` | Fail the step when any check reports a problem. Set to `false` to only add a warning. |
+
+Outputs: `problems` (number of problems), `passed` (number of passes) and `result` (the full result as JSON). The results are also written to the job summary as a table.
+
+## How it behaves
+
+- It identifies itself as `PatchCrawlQuickCheck/1.0 (+https://patchcrawl.withgrokbot.workers.dev)` and reads robots.txt first. If robots.txt disallows a URL for this checker, that URL is not fetched.
+- It only fetches the submitted host. Redirects to another host are reported, not followed.
+- It refuses localhost, private and internal addresses and host names, including public names that resolve to a private address, and only uses ports 80 and 443.
+- Each request has a short timeout, and the whole check has a time budget of about 9 seconds.
+- It sends no cookies and stores nothing. Query strings are left out of the output.
+
+## Limits
+
+- It checks live HTTP responses for **one URL** (plus the first 20 sitemap URLs). It does not crawl the whole site.
+- It **does not read Google's index** or Search Console, so it cannot tell you whether a page is actually indexed, which canonical Google chose, or how a page ranks.
+- It reads the HTML the server returns and does not run JavaScript, so tags added only by client-side scripts are not seen.
+- A "pass" means no problem was found in these checks. It is not a guarantee of indexing, and this tool **makes no ranking promises**.
+
+## Full report
+
+The quick check looks at one URL. For a crawl of up to 100 pages with copy-paste fixes, see [PatchCrawl](https://patchcrawl.withgrokbot.workers.dev/) or run the online check at [patchcrawl.withgrokbot.workers.dev/quick-check](https://patchcrawl.withgrokbot.workers.dev/quick-check).
+
+## Development
+
+```bash
+node --test
+```
+
+## License
+
+[MIT](LICENSE)
