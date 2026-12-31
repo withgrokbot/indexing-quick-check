@@ -1,6 +1,6 @@
 {
   "name": "indexing-quick-check",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Free indexing checks for one public URL: status and redirects, robots.txt, robots meta, canonical, sitemap and title/description. CLI and GitHub Action.",
   "type": "module",
   "bin": {
