@@ -1,5 +1,5 @@
 name: "Indexing Quick Check"
-description: "Free indexing checks for one public URL: status and redirects, robots.txt, robots meta, canonical, sitemap, title and meta description. Writes the results to the job summary."
+description: "Free indexing checks for one public URL: status and redirects, robots.txt, robots meta, canonical, sitemap, title and meta description. Requests run one at a time, at most 2 per second, and check the first 4 sitemap URLs. Writes the results to the job summary."
 author: "withgrokbot"
 branding:
   icon: "search"

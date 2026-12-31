@@ -8,7 +8,13 @@ import { fileURLToPath } from "node:url";
 import { parseArgs, formatTable, exitCodeFor } from "../bin/cli.js";
 import { guardedFetch, isPrivateAddress, isBenchmarkAddress } from "../src/guard.js";
 import { summaryMarkdown, failOnProblem } from "../bin/action.js";
-import { runQuickCheck } from "../src/check.js";
+import { runQuickCheck as actualRunQuickCheck } from "../src/check.js";
+import { fakeClock } from "../test-helpers/fake-clock.js";
+
+const runQuickCheck = (url, opts = {}) => {
+  const clock = fakeClock();
+  return clock.run(() => actualRunQuickCheck(url, { ...opts, clock }));
+};
 import { mockFetch, goodRoutes } from "../test-helpers/fixtures.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
