@@ -2,6 +2,8 @@
 
 Free indexing checks for one public URL, as a command-line tool and a GitHub Action. It is the open-source version of the [PatchCrawl Indexing Quick Check](https://patchcrawl.withgrokbot.workers.dev/quick-check).
 
+[Run this check in your CI](https://github.com/marketplace/actions/patchcrawl-indexing-quick-check) with the GitHub Action on GitHub Marketplace.
+
 Paste a URL and, in a few seconds, get six checks. Each one is marked **pass** or **problem**, with the evidence and a one-line fix.
 
 ## Quick start with GitHub Actions
