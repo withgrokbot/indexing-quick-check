@@ -4,6 +4,41 @@ Free indexing checks for one public URL, as a command-line tool and a GitHub Act
 
 Paste a URL and, in a few seconds, get six checks. Each one is marked **pass** or **problem**, with the evidence and a one-line fix.
 
+## Quick start with GitHub Actions
+
+No signup, API key or checkout step is needed. Save this workflow as `.github/workflows/indexing-check.yml` in your repository to check your live website every Monday, or run it manually from the **Actions** tab:
+
+```yaml
+name: Check website indexing
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  indexing-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check indexing
+        id: indexing
+        uses: withgrokbot/indexing-quick-check@v1
+        with:
+          url: https://example.com
+          fail-on-problem: "false"
+      - name: Show counts
+        shell: bash
+        env:
+          PROBLEMS: ${{ steps.indexing.outputs.problems }}
+          PASSED: ${{ steps.indexing.outputs.passed }}
+        run: echo "$PASSED passed, $PROBLEMS problems"
+```
+
+The results appear in the workflow run's summary. Remove `fail-on-problem: "false"` to fail the workflow when a problem is found. See [GitHub Action](#github-action) for all inputs and outputs.
+
 ## What it checks
 
 1. **HTTP status and redirects**: the status code and the full redirect chain of the URL.
