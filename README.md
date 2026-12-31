@@ -10,7 +10,7 @@ Paste a URL and, in a few seconds, get six checks. Each one is marked **pass** o
 2. **robots.txt and Googlebot access**: whether robots.txt exists and lets Googlebot fetch the URL.
 3. **robots meta and X-Robots-Tag**: `noindex`, `nofollow` or `none` directives in the page or the response headers.
 4. **Canonical tag**: present, absolute, on the same host, and pointing to the page itself.
-5. **XML sitemap**: found (from robots.txt or `/sitemap.xml`), valid, and the HTTP status of its first 20 URLs.
+5. **XML sitemap**: found (from robots.txt or `/sitemap.xml`), valid, and the HTTP status of its first 4 URLs.
 6. **Title and meta description**: both present and not empty.
 
 ## Install and run (CLI)
@@ -36,7 +36,7 @@ Options:
 | `--json` | Print the full result as JSON. |
 | `--warn-only` | Always exit 0 when the check ran, even if problems were found. |
 | `--no-color` | Plain output (the `NO_COLOR` environment variable also works). |
-| `--budget <ms>` | Total time budget for the check (default 9000, max 60000). |
+| `--budget <ms>` | Total time budget for the check (default 20000, max 60000). |
 | `-h`, `--help` | Show help. |
 | `-v`, `--version` | Show the version. |
 
@@ -109,6 +109,8 @@ jobs:
 | `url` | required | Public `http://` or `https://` URL to check. |
 | `fail-on-problem` | `true` | Fail the step when any check reports a problem. Set to `false` to only add a warning. |
 
+The Action uses the same request limits as the CLI: one request at a time, with starts at least 550 ms apart, and a sample of the first 4 sitemap URLs. Its time budget is 20 seconds. The job summary and logs report how many sitemap URLs were checked, for example `Checked 4 of 84 sitemap URLs.`
+
 Outputs: `problems` (number of problems), `passed` (number of passes) and `result` (the full result as JSON). The results are also written to the job summary as a table.
 
 ## How it behaves
@@ -116,12 +118,13 @@ Outputs: `problems` (number of problems), `passed` (number of passes) and `resul
 - It identifies itself as `PatchCrawlQuickCheck/1.0 (+https://patchcrawl.withgrokbot.workers.dev)` and reads robots.txt first. If robots.txt disallows a URL for this checker, that URL is not fetched.
 - It only fetches the submitted host. Redirects to another host are reported, not followed.
 - It refuses localhost, private and internal addresses and host names, including public names that resolve to a private address, and only uses ports 80 and 443.
-- Each request has a short timeout, and the whole check has a time budget of about 9 seconds.
+- It sends one request at a time to the checked site and waits for each response to finish before starting the next. Request starts are at least 550 ms apart (at most 2 requests per second). This applies to robots.txt, the page, each candidate sitemap, any child sitemap, every sample URL and every followed redirect.
+- Each request has a 3.5-second timeout, and the whole check has a time budget of about 20 seconds. If time runs out, the check stops and reports what it checked so far. The CLI's `--budget` option changes this limit.
 - It sends no cookies and stores nothing. Query strings are left out of the output.
 
 ## Limits
 
-- It checks live HTTP responses for **one URL** (plus the first 20 sitemap URLs). It does not crawl the whole site.
+- It checks live HTTP responses for **one URL** (plus the first 4 sitemap URLs). It does not crawl the whole site.
 - It **does not read Google's index** or Search Console, so it cannot tell you whether a page is actually indexed, which canonical Google chose, or how a page ranks.
 - It reads the HTML the server returns and does not run JavaScript, so tags added only by client-side scripts are not seen.
 - A "pass" means no problem was found in these checks. It is not a guarantee of indexing, and this tool **makes no ranking promises**.

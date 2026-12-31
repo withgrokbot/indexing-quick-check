@@ -51,7 +51,7 @@ export function guardedFetch(
   publicLookup = (h) => dohLookup(h, baseFetch),
 ) {
   const cache = new Map();
-  return async function guarded(url, init) {
+  const guarded = async function guarded(url, init, onDispatch) {
     const host = new URL(url).hostname.toLowerCase().replace(/\.$/, "");
     if (!cache.has(host)) {
       cache.set(host, (async () => {
@@ -75,6 +75,15 @@ export function guardedFetch(
       err.code = verdict.reason === "private" ? "EBLOCKEDPRIVATE" : "ENOTFOUND";
       throw err;
     }
+    // DNS may finish after the request timed out; do not send a late request.
+    if (init && init.signal && init.signal.aborted) {
+      const err = new Error("The request was aborted.");
+      err.name = "AbortError";
+      throw err;
+    }
+    if (onDispatch) onDispatch();
     return baseFetch(url, init);
   };
+  guarded.reportsDispatch = true;
+  return guarded;
 }

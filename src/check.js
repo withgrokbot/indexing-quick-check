@@ -3,14 +3,18 @@
 
 export const QUICK_UA = "PatchCrawlQuickCheck/1.0 (+https://patchcrawl.withgrokbot.workers.dev)";
 export const FETCH_TIMEOUT_MS = 3500;
-export const TOTAL_BUDGET_MS = 9000;
+export const TOTAL_BUDGET_MS = 20000;
 const MAX_HTML_BYTES = 1024 * 1024;
 const MAX_ROBOTS_BYTES = 512 * 1024;
 const MAX_SITEMAP_BYTES = 5 * 1024 * 1024;
 const MAX_PROBE_BYTES = 64 * 1024;
 const MAX_HOPS = 6;
-const SITEMAP_URL_CAP = 20;
-const PROBE_CONCURRENCY = 6;
+export const SITEMAP_SAMPLE_LIMIT = 4;
+// Allow a little extra time for the first connection to reach the site.
+export const REQUEST_GAP_MS = 550;
+export const BUDGET_MARGIN_MS = 1000;
+const MIN_REQUEST_MS = 300;
+const MIN_PROBE_MS = 500;
 
 // ---------- URL guards ----------
 
@@ -310,33 +314,105 @@ async function maybeGunzip(buf) {
 
 const decode = (buf) => new TextDecoder("utf-8", { fatal: false }).decode(buf);
 
-// One GET with timeout, no automatic redirect following.
-async function getOnce(url, deadline, cap, fetchImpl) {
-  const remaining = deadline - Date.now();
-  if (remaining <= 200) return { error: "timeout", status: null, headers: null };
-  const ctl = new AbortController();
-  const t = setTimeout(() => ctl.abort(), Math.min(FETCH_TIMEOUT_MS, remaining));
-  try {
-    const res = await fetchImpl(url, {
-      method: "GET",
-      redirect: "manual",
-      signal: ctl.signal,
-      headers: { "user-agent": QUICK_UA, "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.5" },
-    });
-    const body = cap > 0 ? await readCapped(res, cap) : (res.body ? (await res.body.cancel().catch(() => {}), { buf: new Uint8Array(), truncated: false }) : { buf: new Uint8Array(), truncated: false });
-    return { status: res.status, headers: res.headers, ...body };
-  } catch (e) {
-    const msg = String((e && e.name) || "") === "AbortError" ? "timeout" : "network";
-    return { error: msg, status: null, headers: null };
-  } finally {
-    clearTimeout(t);
+// One queue per run. Every GET, including each redirect hop, waits for the
+// previous response to finish and starts at least REQUEST_GAP_MS after it started.
+function createRequester(fetchImpl, deadline, injected, started) {
+  const clock = injected || {
+    now: () => performance.now(),
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (id) => clearTimeout(id),
+  };
+  let lastStart = null;
+  let queue = Promise.resolve();
+  let halted = false;
+  const trace = [];
+  const waitNeeded = () => lastStart === null ? 0 : Math.max(0, REQUEST_GAP_MS - (clock.now() - lastStart));
+  const canStart = (min = MIN_REQUEST_MS) => !halted && deadline - (clock.now() + waitNeeded()) >= min;
+  const skipped = () => ({ error: "timeout", status: null, headers: null, skipped: true });
+  const sleep = (ms) => new Promise((resolve) => clock.setTimeout(resolve, ms));
+
+  async function perform(url, cap, min) {
+    if (!canStart(min)) return skipped();
+    while (waitNeeded() > 0) await sleep(waitNeeded());
+    const start = clock.now();
+    const remaining = deadline - start;
+    if (halted || remaining < min) return skipped();
+    lastStart = start;
+    const entry = { url: safeLabel(url), startMs: start - started, endMs: null };
+    trace.push(entry);
+    const ctl = new AbortController();
+    let timedOut = false;
+    let finished = false;
+    let timer, graceTimer, expire;
+    const timeout = new Promise((resolve) => { expire = resolve; });
+
+    const work = (async () => {
+      try {
+        const init = {
+          method: "GET",
+          redirect: "manual",
+          signal: ctl.signal,
+          headers: { "user-agent": QUICK_UA, "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.5" },
+        };
+        // The DNS guard may delay the actual request; measure the gap from when it is sent.
+        const res = fetchImpl.reportsDispatch
+          ? await fetchImpl(url, init, () => {
+              lastStart = clock.now();
+              entry.startMs = lastStart - started;
+            })
+          : await fetchImpl(url, init);
+        if (timedOut) {
+          if (res && res.body) res.body.cancel().catch(() => {});
+          return { error: "timeout", status: null, headers: null };
+        }
+        const body = cap > 0 ? await readCapped(res, cap) : (res.body ? (await res.body.cancel().catch(() => {}), { buf: new Uint8Array(), truncated: false }) : { buf: new Uint8Array(), truncated: false });
+        if (timedOut || ctl.signal.aborted) return { error: "timeout", status: null, headers: null };
+        return { status: res.status, headers: res.headers, ...body };
+      } catch (e) {
+        const msg = timedOut || String((e && e.name) || "") === "AbortError" ? "timeout" : "network";
+        return { error: msg, status: null, headers: null };
+      } finally {
+        finished = true;
+      }
+    })();
+
+    timer = clock.setTimeout(() => {
+      timedOut = true;
+      ctl.abort();
+      expire({ error: "timeout", status: null, headers: null });
+    }, Math.min(FETCH_TIMEOUT_MS, remaining));
+
+    try {
+      const result = await Promise.race([work, timeout]);
+      if (timedOut && !finished) {
+        await Promise.race([work, new Promise((resolve) => { graceTimer = clock.setTimeout(resolve, 100); })]);
+        // If the transport did not stop, do not overlap it with another request.
+        if (!finished) halted = true;
+      }
+      return timedOut ? { error: "timeout", status: null, headers: null } : result;
+    } finally {
+      clock.clearTimeout(timer);
+      if (graceTimer !== undefined) clock.clearTimeout(graceTimer);
+      entry.endMs = clock.now() - started;
+    }
   }
+
+  return {
+    now: () => clock.now(),
+    canStart,
+    trace,
+    get(url, cap, min = MIN_REQUEST_MS) {
+      const next = queue.then(() => perform(url, cap, min));
+      queue = next.catch(() => {});
+      return next;
+    },
+  };
 }
 
 const isRedirect = (s) => [301, 302, 303, 307, 308].includes(s);
 
 // Follow redirects only while they stay on the submitted host.
-async function follow(startUrl, host, deadline, cap, fetchImpl, robotsGate) {
+async function follow(startUrl, host, deadline, cap, requester, robotsGate) {
   const chain = [];
   let current = startUrl;
   for (let i = 0; i <= MAX_HOPS; i++) {
@@ -344,7 +420,7 @@ async function follow(startUrl, host, deadline, cap, fetchImpl, robotsGate) {
       const g = robotsGate(current);
       if (g && !g.allowed) { chain.push({ url: current, status: null, note: "robots-disallowed" }); return { chain, blockedByRobots: g, finalUrl: current }; }
     }
-    const r = await getOnce(current, deadline, cap, fetchImpl);
+    const r = await requester.get(current, cap);
     if (r.error) { chain.push({ url: current, status: null, note: r.error }); return { chain, error: r.error, finalUrl: current }; }
     const hop = { url: current, status: r.status };
     chain.push(hop);
@@ -372,8 +448,11 @@ const chk = (id, name, status, evidence, fix) => ({ id, name, status, evidence, 
 
 export async function runQuickCheck(inputUrl, opts = {}) {
   const fetchImpl = opts.fetch || fetch;
-  const started = Date.now();
-  const deadline = started + (opts.budgetMs || TOTAL_BUDGET_MS);
+  const started = opts.clock ? opts.clock.now() : performance.now();
+  const budget = opts.budgetMs || TOTAL_BUDGET_MS;
+  const deadline = started + budget - Math.min(BUDGET_MARGIN_MS, Math.floor(budget / 9));
+  const requester = createRequester(fetchImpl, deadline, opts.clock, started);
+  let sitemapSample = null;
   const target = new URL(inputUrl);
   const host = target.hostname.toLowerCase();
   const origin = target.origin;
@@ -382,7 +461,7 @@ export async function runQuickCheck(inputUrl, opts = {}) {
 
   // robots.txt first (always allowed to fetch robots.txt itself)
   const robotsUrl = origin + "/robots.txt";
-  const robotsRes = await follow(robotsUrl, host, deadline, MAX_ROBOTS_BYTES, fetchImpl, null);
+  const robotsRes = await follow(robotsUrl, host, deadline, MAX_ROBOTS_BYTES, requester, null);
   let robots = { found: false, status: null, parsed: { groups: [], sitemaps: [] }, text: "" };
   {
     const last = robotsRes.chain[robotsRes.chain.length - 1];
@@ -408,7 +487,7 @@ export async function runQuickCheck(inputUrl, opts = {}) {
   };
 
   // 1. Status + redirect chain (the submitted URL)
-  const page = await follow(target.href, host, deadline, MAX_HTML_BYTES, fetchImpl, ourGate);
+  const page = await follow(target.href, host, deadline, MAX_HTML_BYTES, requester, ourGate);
   const pageFinal = page.final || null;
   const chainText = page.chain.map((h) => safeLabel(h.url) + " → " + (h.status === null ? (h.note === "robots-disallowed" ? "not fetched" : h.note === "other host, not followed" ? "not followed" : h.note || "no response") : "HTTP " + h.status)).join("; ");
   if (page.blockedByRobots) {
@@ -527,19 +606,28 @@ export async function runQuickCheck(inputUrl, opts = {}) {
     const fromRobots = candidates.length > 0;
     if (!candidates.includes(origin + "/sitemap.xml")) candidates.push(origin + "/sitemap.xml");
     let found = null;
+    let sitemapTimedOut = false;
+    const sitemapTimeout = () => chk("sitemap", "XML sitemap", "problem", "Sitemap could not be read within the time limit", "Run the check again later, or review the site's response times.");
     const tried = [];
-    for (const c of candidates.slice(0, 3)) {
+    const sitemapCandidates = candidates.slice(0, 3);
+    for (let ci = 0; ci < sitemapCandidates.length; ci++) {
+      const c = sitemapCandidates[ci];
       const gate = ourGate(c);
       if (!gate.allowed) { tried.push(safeLabel(c) + " → disallowed by robots.txt for our checker"); continue; }
-      const r = await follow(c, host, deadline, MAX_SITEMAP_BYTES, fetchImpl, ourGate);
+      const r = await follow(c, host, deadline, MAX_SITEMAP_BYTES, requester, ourGate);
       if (r.final && r.final.status === 200) { found = { url: r.finalUrl, res: r.final, chain: r.chain }; break; }
+      if (r.error === "timeout") sitemapTimedOut = true;
       const last = r.chain[r.chain.length - 1];
       tried.push(safeLabel(c) + " → " + (r.final ? "HTTP " + r.final.status : r.crossHost ? "redirects to another host" : last && last.note ? last.note : "no response"));
-      if (Date.now() > deadline - 1500) break;
+      if (requester.now() > deadline - 500 || !requester.canStart()) {
+        if (sitemapCandidates.slice(ci + 1).some((next) => ourGate(next).allowed)) sitemapTimedOut = true;
+        break;
+      }
     }
     const src = fromRobots ? "listed in robots.txt" : "default location";
     if (!found) {
-      checks.push(chk("sitemap", "XML sitemap", "problem", "No readable sitemap found (" + src + " tried). " + tried.join("; ") + "." + (skippedOtherHost ? " " + skippedOtherHost + " Sitemap: line(s) on other hosts or invalid were skipped." : ""), "Publish an XML sitemap at " + host + "/sitemap.xml and add \"Sitemap: " + origin + "/sitemap.xml\" to robots.txt."));
+      if (sitemapTimedOut) checks.push(sitemapTimeout());
+      else checks.push(chk("sitemap", "XML sitemap", "problem", "No readable sitemap found (" + src + " tried). " + tried.join("; ") + "." + (skippedOtherHost ? " " + skippedOtherHost + " Sitemap: line(s) on other hosts or invalid were skipped." : ""), "Publish an XML sitemap at " + host + "/sitemap.xml and add \"Sitemap: " + origin + "/sitemap.xml\" to robots.txt."));
     } else {
       const buf = await maybeGunzip(found.res.buf || new Uint8Array());
       let sm = parseSitemap(decode(buf));
@@ -553,7 +641,7 @@ export async function runQuickCheck(inputUrl, opts = {}) {
         else if (!childUrl || childUrl.hostname.toLowerCase() !== host || !validateTarget(childUrl.href).ok) { indexNote = " It is a sitemap index whose first child (" + (childUrl ? safeLabel(childUrl.href) : child) + ") is on another host, so it was not followed."; sm = { ok: true, kind: "sitemapindex", locs: [], skippedChild: true }; }
         else if (!ourGate(childUrl.href).allowed) { indexNote = " Its first child is disallowed by robots.txt for our checker, so it was not fetched."; sm = { ok: true, kind: "sitemapindex", locs: [], skippedChild: true }; }
         else {
-          const cr = await follow(childUrl.href, host, deadline, MAX_SITEMAP_BYTES, fetchImpl, ourGate);
+          const cr = await follow(childUrl.href, host, deadline, MAX_SITEMAP_BYTES, requester, ourGate);
           if (cr.final && cr.final.status === 200) {
             const csm = parseSitemap(decode(await maybeGunzip(cr.final.buf || new Uint8Array())));
             indexNote = " It is a sitemap index; followed its first child " + safeLabel(cr.finalUrl) + ".";
@@ -561,12 +649,15 @@ export async function runQuickCheck(inputUrl, opts = {}) {
             smUrl = cr.finalUrl;
             if (csm.ok && csm.kind === "sitemapindex") indexNote += " That child is itself an index, which was not followed further.";
           } else {
+            if (cr.error === "timeout") sitemapTimedOut = true;
             indexNote = " It is a sitemap index, but its first child " + safeLabel(childUrl.href) + " returned " + (cr.final ? "HTTP " + cr.final.status : "no usable response") + ".";
             sm = { ok: false, error: "child sitemap unreadable" };
           }
         }
       }
-      if (!sm.ok) {
+      if (!sm.ok && sitemapTimedOut) {
+        checks.push(sitemapTimeout());
+      } else if (!sm.ok) {
         checks.push(chk("sitemap", "XML sitemap", "problem", "Found " + safeLabel(found.url) + " (HTTP 200), but it is not valid sitemap XML: " + sm.error + indexNote, "Serve a valid XML sitemap with a <urlset> or <sitemapindex> root."));
       } else if (sm.skippedChild || sm.nested) {
         checks.push(chk("sitemap", "XML sitemap", "problem", "Found " + safeLabel(found.url) + " (HTTP 200, " + src + ")." + indexNote, "Make sure the child sitemaps are on the same host and reachable."));
@@ -580,34 +671,36 @@ export async function runQuickCheck(inputUrl, opts = {}) {
           if (lu.hostname.toLowerCase() !== host) { otherHost++; continue; }
           sameHostUrls.push(lu.href);
         }
-        const sample = sameHostUrls.slice(0, SITEMAP_URL_CAP);
-        const results = new Array(sample.length);
-        let idx = 0;
-        const worker = async () => {
-          while (idx < sample.length) {
-            const i = idx++;
-            const u = sample[i];
-            const gate = ourGate(u);
-            if (!gate.allowed) { results[i] = { url: u, status: "robots" }; continue; }
-            if (Date.now() > deadline - 300) { results[i] = { url: u, status: "skipped" }; continue; }
-            const r = await getOnce(u, deadline, 0, fetchImpl);
-            results[i] = { url: u, status: r.error ? r.error : r.status, location: r.headers ? r.headers.get("location") : null };
-          }
-        };
-        await Promise.all(Array.from({ length: Math.min(PROBE_CONCURRENCY, sample.length) }, worker));
-        const bad = results.filter((r) => r && !(typeof r.status === "number" && r.status === 200));
-        const okCount = results.length - bad.length;
-        const badText = bad.slice(0, 8).map((r) => safeLabel(r.url) + " → " + (r.status === "robots" ? "disallowed by robots.txt for our checker" : r.status === "skipped" ? "not checked (time limit)" : r.status === "timeout" ? "timed out" : r.status === "network" ? "connection error" : "HTTP " + r.status)).join("; ");
-        const extra = (otherHost ? " " + otherHost + " URL(s) on other hosts were not checked." : "") + (invalid ? " " + invalid + " invalid URL(s) ignored." : "");
-        const head = "Found " + safeLabel(found.url) + " (HTTP 200, " + src + ", valid " + (found.url === smUrl ? sm.kind : "sitemap") + ")." + indexNote + " It lists " + sm.locs.length + " URL(s). ";
+        const sample = sameHostUrls.slice(0, SITEMAP_SAMPLE_LIMIT);
+        const results = [];
+        let stoppedForTime = false;
+        for (const u of sample) {
+          const gate = ourGate(u);
+          if (!gate.allowed) { results.push({ url: u, status: "robots" }); continue; }
+          if (!requester.canStart(MIN_PROBE_MS)) { stoppedForTime = true; break; }
+          const r = await requester.get(u, 0, MIN_PROBE_MS);
+          if (r.skipped) { stoppedForTime = true; break; }
+          results.push({ url: u, status: r.error ? r.error : r.status, location: r.headers ? r.headers.get("location") : null });
+        }
+        const checkedCount = results.filter((r) => r.status !== "robots").length;
+        const okCount = results.filter((r) => r.status === 200).length;
+        const bad = results.filter((r) => r.status !== 200);
+        sitemapSample = { checked: checkedCount, total: sm.locs.length, limit: SITEMAP_SAMPLE_LIMIT, stoppedForTime };
+        const badText = bad.slice(0, 8).map((r) => safeLabel(r.url) + " → " + (r.status === "robots" ? "disallowed by robots.txt for our checker" : r.status === "timeout" ? "timed out" : r.status === "network" ? "connection error" : "HTTP " + r.status)).join("; ");
+        const extra = (stoppedForTime ? " Stopped early because of the time limit; remaining URLs were not checked." : "") + (otherHost ? " " + otherHost + " URL(s) on other hosts were not checked." : "") + (invalid ? " " + invalid + " invalid URL(s) ignored." : "");
+        const head = "Found " + safeLabel(found.url) + " (HTTP 200, " + src + ", valid " + (found.url === smUrl ? sm.kind : "sitemap") + ")." + indexNote + " It lists " + sm.locs.length + " URL(s). Checked " + checkedCount + " of " + sm.locs.length + " sitemap URLs. ";
         if (sample.length === 0) {
           checks.push(chk("sitemap", "XML sitemap", "problem", head + "No URLs on " + host + " were available to check." + extra, "List the site's canonical https:// URLs in the sitemap."));
-        } else if (bad.length === 0 && otherHost === 0) {
-          checks.push(chk("sitemap", "XML sitemap", "pass", head + "All " + okCount + " of the first " + sample.length + " checked URLs returned HTTP 200." + extra, "No change needed."));
-        } else if (bad.length === 0) {
+        } else if (bad.length === 0 && otherHost === 0 && !stoppedForTime) {
+          checks.push(chk("sitemap", "XML sitemap", "pass", head + (okCount === 1 ? "The checked URL returned HTTP 200." : "All " + okCount + " checked URLs returned HTTP 200.") + extra, "No change needed."));
+        } else if (bad.length === 0 && !stoppedForTime) {
           checks.push(chk("sitemap", "XML sitemap", "problem", head + "All " + okCount + " checked URLs on this host returned HTTP 200." + extra, "List only URLs on " + host + " in this sitemap."));
         } else {
-          checks.push(chk("sitemap", "XML sitemap", "problem", head + okCount + " of " + sample.length + " checked URLs returned HTTP 200. Others: " + badText + "." + extra, "Keep only URLs that return HTTP 200 directly in the sitemap; remove or replace redirects, errors and blocked URLs."));
+          const summaryText = okCount + " of " + checkedCount + " checked URLs returned HTTP 200." + (badText ? " Others: " + badText + "." : "");
+          const fix = bad.length === 0 && otherHost === 0 && stoppedForTime
+            ? "Run the quick check again later, or review the site's response times."
+            : "Keep only URLs that return HTTP 200 directly in the sitemap; remove or replace redirects, errors and blocked URLs.";
+          checks.push(chk("sitemap", "XML sitemap", "problem", head + summaryText + extra, fix));
         }
       }
     }
@@ -635,7 +728,9 @@ export async function runQuickCheck(inputUrl, opts = {}) {
     host,
     checks,
     summary,
-    elapsedMs: Date.now() - started,
+    elapsedMs: Math.round(requester.now() - started),
+    sitemapSample,
+    ...(opts.diagnostics ? { requestTrace: requester.trace } : {}),
     notes,
   };
 }

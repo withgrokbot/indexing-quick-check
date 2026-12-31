@@ -1,9 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  validateTarget, parseRobots, robotsDecision, parseSitemap, parseHtml, runQuickCheck, QUICK_UA,
+  validateTarget, parseRobots, robotsDecision, parseSitemap, parseHtml, runQuickCheck as actualRunQuickCheck, QUICK_UA,
 } from "../src/check.js";
 import { mockFetch, goodHtml, goodRoutes } from "../test-helpers/fixtures.js";
+import { fakeClock } from "../test-helpers/fake-clock.js";
+
+const runQuickCheck = (url, opts = {}) => {
+  const clock = fakeClock();
+  return clock.run(() => actualRunQuickCheck(url, { ...opts, clock }));
+};
 
 test("user agent is the polite PatchCrawl checker", () => {
   assert.equal(QUICK_UA, "PatchCrawlQuickCheck/1.0 (+https://patchcrawl.withgrokbot.workers.dev)");
@@ -156,11 +162,12 @@ test("sitemap index follows first child on same host only", async () => {
 });
 
 test("timeouts: a slow server is reported as a problem, not a crash", async () => {
+  const clock = fakeClock();
   const slow = (url, init) => new Promise((resolve, reject) => {
-    const t = setTimeout(() => resolve(new Response("", { status: 200 })), 5000);
-    init.signal.addEventListener("abort", () => { clearTimeout(t); const e = new Error("aborted"); e.name = "AbortError"; reject(e); });
+    const t = clock.setTimeout(() => resolve(new Response("", { status: 200 })), 5000);
+    init.signal.addEventListener("abort", () => { clock.clearTimeout(t); const e = new Error("aborted"); e.name = "AbortError"; reject(e); });
   });
-  const r = await runQuickCheck("https://slow.example/", { fetch: slow, budgetMs: 1500 });
+  const r = await clock.run(() => actualRunQuickCheck("https://slow.example/", { fetch: slow, budgetMs: 1500, clock }));
   assert.equal(r.checks[0].status, "problem");
   assert.ok(r.elapsedMs < 4500, "elapsed " + r.elapsedMs);
 });

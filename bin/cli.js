@@ -10,7 +10,7 @@ const HELP = `indexing-quick-check ${VERSION}
 
 Free indexing checks for one public URL: HTTP status and redirects, robots.txt
 and Googlebot access, robots meta and X-Robots-Tag, canonical, XML sitemap plus
-the status of its first 20 URLs, and title and meta description.
+the status of its first 4 URLs, and title and meta description.
 
 Usage:
   npx github:withgrokbot/indexing-quick-check <url> [options]
@@ -20,7 +20,7 @@ Options:
   --json             Print the full result as JSON.
   --warn-only        Always exit 0 when the check ran, even if problems were found.
   --no-color         Plain output (also honoured: NO_COLOR).
-  --budget <ms>      Total time budget for the check (default 9000, max 60000).
+  --budget <ms>      Total time budget for the check (default 20000, max 60000).
   -h, --help         Show this help.
   -v, --version      Show the version.
 
@@ -28,6 +28,8 @@ Exit codes:
   0  every check passed (or --warn-only)
   1  at least one problem was found
   2  usage error, or the URL cannot be checked
+
+Requests to the checked site run one at a time and start at least 550 ms apart.
 
 Online version: https://patchcrawl.withgrokbot.workers.dev/quick-check
 `;
@@ -85,6 +87,7 @@ export function formatTable(result, color = false) {
   out.push(s.problem === 0
     ? paint(color, "32", s.pass + " of " + s.total + " checks passed.")
     : paint(color, "31", s.problem + " problem" + (s.problem === 1 ? "" : "s") + " found") + ", " + s.pass + " of " + s.total + " checks passed.");
+  if (result.sitemapSample) out.push("Checked " + result.sitemapSample.checked + " of " + result.sitemapSample.total + " sitemap URLs.");
   out.push("Checked in " + (result.elapsedMs / 1000).toFixed(1) + " s. This checks live responses only; it does not read Google's index and makes no ranking promises.");
   out.push("Full report: https://patchcrawl.withgrokbot.workers.dev/quick-check");
   return out.join("\n") + "\n";
@@ -110,6 +113,7 @@ export async function main(argv, io = {}) {
     return 2;
   }
   const opts = { fetch: io.fetch || guardedFetch() };
+  if (io.clock) opts.clock = io.clock;
   if (o.budgetMs) opts.budgetMs = o.budgetMs;
   let result;
   try {

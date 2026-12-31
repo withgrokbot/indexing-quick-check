@@ -24,6 +24,10 @@ export function summaryMarkdown(result) {
   const s = result.summary;
   lines.push("**" + s.pass + " of " + s.total + " checks passed, " + s.problem + " problem" + (s.problem === 1 ? "" : "s") + ".**");
   lines.push("");
+  if (result.sitemapSample) {
+    lines.push("Checked " + result.sitemapSample.checked + " of " + result.sitemapSample.total + " sitemap URLs.");
+    lines.push("");
+  }
   lines.push("_This checks live responses only. It does not read Google's index and makes no ranking promises._ Online version: [Indexing Quick Check](" + SITE + ")");
   return lines.join("\n") + "\n";
 }
@@ -46,7 +50,7 @@ export function failOnProblem(value) {
   return !(v === "false" || v === "0" || v === "no");
 }
 
-export async function runAction(env = process.env, fetchImpl) {
+export async function runAction(env = process.env, fetchImpl, clock) {
   const url = (env.IQC_URL || "").trim();
   const strict = failOnProblem(env.IQC_FAIL_ON_PROBLEM);
   const v = validateTarget(url);
@@ -55,7 +59,7 @@ export async function runAction(env = process.env, fetchImpl) {
     console.log("::error::Cannot check this URL: " + v.error);
     return 2;
   }
-  const result = await runQuickCheck(v.url.href, { fetch: fetchImpl || guardedFetch() });
+  const result = await runQuickCheck(v.url.href, { fetch: fetchImpl || guardedFetch(), ...(clock ? { clock } : {}) });
   append(env.GITHUB_STEP_SUMMARY, summaryMarkdown(result));
   setOutput("problems", result.summary.problem);
   setOutput("passed", result.summary.pass);
