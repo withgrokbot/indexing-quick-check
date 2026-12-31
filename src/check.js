@@ -10,7 +10,8 @@ const MAX_SITEMAP_BYTES = 5 * 1024 * 1024;
 const MAX_PROBE_BYTES = 64 * 1024;
 const MAX_HOPS = 6;
 export const SITEMAP_SAMPLE_LIMIT = 4;
-export const REQUEST_GAP_MS = 500;
+// Allow a little extra time for the first connection to reach the site.
+export const REQUEST_GAP_MS = 550;
 export const BUDGET_MARGIN_MS = 1000;
 const MIN_REQUEST_MS = 300;
 const MIN_PROBE_MS = 500;
@@ -605,19 +606,28 @@ export async function runQuickCheck(inputUrl, opts = {}) {
     const fromRobots = candidates.length > 0;
     if (!candidates.includes(origin + "/sitemap.xml")) candidates.push(origin + "/sitemap.xml");
     let found = null;
+    let sitemapTimedOut = false;
+    const sitemapTimeout = () => chk("sitemap", "XML sitemap", "problem", "Sitemap could not be read within the time limit", "Run the check again later, or review the site's response times.");
     const tried = [];
-    for (const c of candidates.slice(0, 3)) {
+    const sitemapCandidates = candidates.slice(0, 3);
+    for (let ci = 0; ci < sitemapCandidates.length; ci++) {
+      const c = sitemapCandidates[ci];
       const gate = ourGate(c);
       if (!gate.allowed) { tried.push(safeLabel(c) + " → disallowed by robots.txt for our checker"); continue; }
       const r = await follow(c, host, deadline, MAX_SITEMAP_BYTES, requester, ourGate);
       if (r.final && r.final.status === 200) { found = { url: r.finalUrl, res: r.final, chain: r.chain }; break; }
+      if (r.error === "timeout") sitemapTimedOut = true;
       const last = r.chain[r.chain.length - 1];
       tried.push(safeLabel(c) + " → " + (r.final ? "HTTP " + r.final.status : r.crossHost ? "redirects to another host" : last && last.note ? last.note : "no response"));
-      if (requester.now() > deadline - 500 || !requester.canStart()) break;
+      if (requester.now() > deadline - 500 || !requester.canStart()) {
+        if (sitemapCandidates.slice(ci + 1).some((next) => ourGate(next).allowed)) sitemapTimedOut = true;
+        break;
+      }
     }
     const src = fromRobots ? "listed in robots.txt" : "default location";
     if (!found) {
-      checks.push(chk("sitemap", "XML sitemap", "problem", "No readable sitemap found (" + src + " tried). " + tried.join("; ") + "." + (skippedOtherHost ? " " + skippedOtherHost + " Sitemap: line(s) on other hosts or invalid were skipped." : ""), "Publish an XML sitemap at " + host + "/sitemap.xml and add \"Sitemap: " + origin + "/sitemap.xml\" to robots.txt."));
+      if (sitemapTimedOut) checks.push(sitemapTimeout());
+      else checks.push(chk("sitemap", "XML sitemap", "problem", "No readable sitemap found (" + src + " tried). " + tried.join("; ") + "." + (skippedOtherHost ? " " + skippedOtherHost + " Sitemap: line(s) on other hosts or invalid were skipped." : ""), "Publish an XML sitemap at " + host + "/sitemap.xml and add \"Sitemap: " + origin + "/sitemap.xml\" to robots.txt."));
     } else {
       const buf = await maybeGunzip(found.res.buf || new Uint8Array());
       let sm = parseSitemap(decode(buf));
@@ -639,12 +649,15 @@ export async function runQuickCheck(inputUrl, opts = {}) {
             smUrl = cr.finalUrl;
             if (csm.ok && csm.kind === "sitemapindex") indexNote += " That child is itself an index, which was not followed further.";
           } else {
+            if (cr.error === "timeout") sitemapTimedOut = true;
             indexNote = " It is a sitemap index, but its first child " + safeLabel(childUrl.href) + " returned " + (cr.final ? "HTTP " + cr.final.status : "no usable response") + ".";
             sm = { ok: false, error: "child sitemap unreadable" };
           }
         }
       }
-      if (!sm.ok) {
+      if (!sm.ok && sitemapTimedOut) {
+        checks.push(sitemapTimeout());
+      } else if (!sm.ok) {
         checks.push(chk("sitemap", "XML sitemap", "problem", "Found " + safeLabel(found.url) + " (HTTP 200), but it is not valid sitemap XML: " + sm.error + indexNote, "Serve a valid XML sitemap with a <urlset> or <sitemapindex> root."));
       } else if (sm.skippedChild || sm.nested) {
         checks.push(chk("sitemap", "XML sitemap", "problem", "Found " + safeLabel(found.url) + " (HTTP 200, " + src + ")." + indexNote, "Make sure the child sitemaps are on the same host and reachable."));

@@ -29,7 +29,7 @@ Exit codes:
   1  at least one problem was found
   2  usage error, or the URL cannot be checked
 
-Requests to the checked site run one at a time and start at least 500 ms apart.
+Requests to the checked site run one at a time and start at least 550 ms apart.
 
 Online version: https://patchcrawl.withgrokbot.workers.dev/quick-check
 `;

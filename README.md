@@ -109,7 +109,7 @@ jobs:
 | `url` | required | Public `http://` or `https://` URL to check. |
 | `fail-on-problem` | `true` | Fail the step when any check reports a problem. Set to `false` to only add a warning. |
 
-The Action uses the same request limits as the CLI: one request at a time, with starts at least 500 ms apart, and a sample of the first 4 sitemap URLs. Its time budget is 20 seconds. The job summary and logs report how many sitemap URLs were checked, for example `Checked 4 of 84 sitemap URLs.`
+The Action uses the same request limits as the CLI: one request at a time, with starts at least 550 ms apart, and a sample of the first 4 sitemap URLs. Its time budget is 20 seconds. The job summary and logs report how many sitemap URLs were checked, for example `Checked 4 of 84 sitemap URLs.`
 
 Outputs: `problems` (number of problems), `passed` (number of passes) and `result` (the full result as JSON). The results are also written to the job summary as a table.
 
@@ -118,7 +118,7 @@ Outputs: `problems` (number of problems), `passed` (number of passes) and `resul
 - It identifies itself as `PatchCrawlQuickCheck/1.0 (+https://patchcrawl.withgrokbot.workers.dev)` and reads robots.txt first. If robots.txt disallows a URL for this checker, that URL is not fetched.
 - It only fetches the submitted host. Redirects to another host are reported, not followed.
 - It refuses localhost, private and internal addresses and host names, including public names that resolve to a private address, and only uses ports 80 and 443.
-- It sends one request at a time to the checked site and waits for each response to finish before starting the next. Request starts are at least 500 ms apart (at most 2 requests per second). This applies to robots.txt, the page, each candidate sitemap, any child sitemap, every sample URL and every followed redirect.
+- It sends one request at a time to the checked site and waits for each response to finish before starting the next. Request starts are at least 550 ms apart (at most 2 requests per second). This applies to robots.txt, the page, each candidate sitemap, any child sitemap, every sample URL and every followed redirect.
 - Each request has a 3.5-second timeout, and the whole check has a time budget of about 20 seconds. If time runs out, the check stops and reports what it checked so far. The CLI's `--budget` option changes this limit.
 - It sends no cookies and stores nothing. Query strings are left out of the output.
 

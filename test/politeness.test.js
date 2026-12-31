@@ -57,7 +57,7 @@ function assertPolite(log) {
   for (let i = 1; i < log.length; i++) {
     assert.notEqual(log[i - 1].end, null);
     assert.ok(log[i].start >= log[i - 1].end, "requests overlapped");
-    assert.ok(log[i].start - log[i - 1].start >= 500, "requests started less than 500 ms apart");
+    assert.ok(log[i].start - log[i - 1].start >= 550, "requests started less than 550 ms apart");
   }
   for (let i = 2; i < log.length; i++) assert.ok(log[i].start - log[i - 2].start >= 1000);
 }
@@ -81,7 +81,7 @@ test("politeness: robots, page, fallback sitemaps, child sitemap, redirects and 
     },
   });
   const r = await clock.run(() => runQuickCheck(origin + "/", { fetch: s.fetch, clock, diagnostics: true }));
-  assert.equal(REQUEST_GAP_MS, 500);
+  assert.equal(REQUEST_GAP_MS, 550);
   assert.equal(s.stats().maxActive, 1);
   assert.equal(s.stats().active, 0);
   assertPolite(s.log);
@@ -253,4 +253,50 @@ test("CLI: default run checks 4 sitemap URLs and prints the count", async () => 
   assert.equal(s.stats().maxActive, 1);
   assertPolite(s.log);
   assert.ok(out.split("\n").includes("Checked 4 of 84 sitemap URLs."), out);
+});
+
+test("sitemap timeout: exhausted budget does not suggest publishing or adding a sitemap", async () => {
+  const cases = [
+    { name: "discovery never starts", delay: (p) => p === "/robots.txt" ? 700 : p === "/" ? 700 : 10, budgetMs: 1800 },
+    { name: "sitemap never responds", delay: (p) => p === "/sitemap.xml" ? Infinity : 10, budgetMs: 2500 },
+    { name: "fallback sitemap never responds", robots: "Sitemap: https://site.example/declared.xml\n", routes: { "/sitemap.xml": () => new Response("missing", { status: 404 }) }, delay: (p) => p === "/declared.xml" ? Infinity : 10, budgetMs: 2500 },
+    { name: "fallback is not started", robots: "Sitemap: https://site.example/declared.xml\n", routes: { "/declared.xml": () => new Response("missing", { status: 404 }) }, delay: (p) => p === "/declared.xml" ? 700 : 10, budgetMs: 2200 },
+    { name: "redirect times out", routes: { "/sitemap.xml": (redirect) => redirect("/sitemap-final.xml") }, delay: (p) => p === "/sitemap-final.xml" ? Infinity : 10, budgetMs: 2500 },
+    { name: "child sitemap times out", routes: { "/sitemap.xml": () => new Response("<sitemapindex><sitemap><loc>https://site.example/child.xml</loc></sitemap></sitemapindex>") }, delay: (p) => p === "/child.xml" ? Infinity : 10, budgetMs: 2800 },
+    { name: "individual sitemap request times out", delay: (p) => p === "/sitemap.xml" ? Infinity : 10 },
+  ];
+  for (const c of cases) {
+    const clock = fakeClock();
+    const s = site(clock, c);
+    const r = await clock.run(() => runQuickCheck(origin + "/", { fetch: s.fetch, clock, ...(c.budgetMs ? { budgetMs: c.budgetMs } : {}) }));
+    const sm = sitemap(r);
+    assert.equal(sm.status, "problem", c.name);
+    assert.equal(sm.evidence, "Sitemap could not be read within the time limit", c.name);
+    assert.doesNotMatch(sm.fix, /publish|add.*sitemap|sitemap.*add/i, c.name);
+    assertPolite(s.log);
+  }
+});
+
+test("sitemap: a missing sitemap still suggests publishing one, and a later fallback can succeed", async () => {
+  for (const fallback of [false, true]) {
+    const clock = fakeClock();
+    const s = site(clock, {
+      robots: "Sitemap: https://site.example/declared.xml\n",
+      routes: {
+        "/declared.xml": () => new Response("missing", { status: 404 }),
+        ...(fallback ? {} : { "/sitemap.xml": () => new Response("missing", { status: 404 }) }),
+      },
+      delay: (p) => fallback && p === "/declared.xml" ? Infinity : 10,
+    });
+    const r = await clock.run(() => runQuickCheck(origin + "/", { fetch: s.fetch, clock }));
+    const sm = sitemap(r);
+    if (fallback) {
+      assert.equal(sm.status, "pass", sm.evidence);
+      assert.match(sm.evidence, /Checked 4 of 10 sitemap URLs\./);
+    } else {
+      assert.equal(sm.status, "problem");
+      assert.match(sm.evidence, /No readable sitemap found/);
+      assert.match(sm.fix, /Publish an XML sitemap/);
+    }
+  }
 });
