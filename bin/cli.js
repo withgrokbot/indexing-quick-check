@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import { validateTarget, runQuickCheck, safeLabel } from "../src/check.js";
 import { guardedFetch } from "../src/guard.js";
+import { checkedPageLink } from "../src/links.js";
 
 const VERSION = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 
@@ -89,6 +90,7 @@ export function formatTable(result, color = false) {
     : paint(color, "31", s.problem + " problem" + (s.problem === 1 ? "" : "s") + " found") + ", " + s.pass + " of " + s.total + " checks passed.");
   if (result.sitemapSample) out.push("Checked " + result.sitemapSample.checked + " of " + result.sitemapSample.total + " sitemap URLs.");
   out.push("Checked in " + (result.elapsedMs / 1000).toFixed(1) + " s. This checks live responses only; it does not read Google's index and makes no ranking promises.");
+  out.push("Check this page in your browser: " + checkedPageLink(result, "cli"));
   out.push("Full report: https://patchcrawl.withgrokbot.workers.dev/quick-check");
   return out.join("\n") + "\n";
 }

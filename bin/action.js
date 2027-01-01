@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import { validateTarget, runQuickCheck } from "../src/check.js";
 import { guardedFetch } from "../src/guard.js";
+import { checkedPageLink } from "../src/links.js";
 
 const SITE = "https://patchcrawl.withgrokbot.workers.dev/quick-check";
 
@@ -28,6 +29,9 @@ export function summaryMarkdown(result) {
     lines.push("Checked " + result.sitemapSample.checked + " of " + result.sitemapSample.total + " sitemap URLs.");
     lines.push("");
   }
+  const browserLink = checkedPageLink(result, "action").replaceAll("(", "%28").replaceAll(")", "%29");
+  lines.push("Check this page in your browser: [PatchCrawl free check](" + browserLink + ")");
+  lines.push("");
   lines.push("_This checks live responses only. It does not read Google's index and makes no ranking promises._ Online version: [Indexing Quick Check](" + SITE + ")");
   return lines.join("\n") + "\n";
 }
@@ -69,6 +73,7 @@ export async function runAction(env = process.env, fetchImpl, clock) {
     console.log((c.status === "pass" ? "PASS    " : "PROBLEM ") + line);
     if (c.status === "problem") console.log("::" + (strict ? "error" : "warning") + " title=" + c.name.replace(/[,:]/g, " ") + "::" + line.replace(/\r?\n/g, " "));
   }
+  console.log("Check this page in your browser: " + checkedPageLink(result, "action"));
   console.log(result.summary.pass + " of " + result.summary.total + " checks passed, " + result.summary.problem + " problem(s).");
   if (result.summary.problem > 0 && strict) return 1;
   return 0;
