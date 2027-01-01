@@ -172,7 +172,7 @@ Outputs: `problems` (number of problems), `passed` (number of passes) and `resul
 
 The quick check looks at one URL. For a crawl of up to 100 pages with copy-paste fixes, see [PatchCrawl](https://patchcrawl.withgrokbot.workers.dev/) or run the online check at [patchcrawl.withgrokbot.workers.dev/quick-check](https://patchcrawl.withgrokbot.workers.dev/quick-check).
 
-## Shareable links and embed form
+## Shareable links
 
 To share a link that checks a specific public page, URL-encode that page and use it as the value of the url parameter:
 
@@ -182,7 +182,22 @@ https://patchcrawl.withgrokbot.workers.dev/quick-check?url=https%3A%2F%2Fexample
 
 The CLI and GitHub Action print a link for the checked page. Like the rest of their output, these links leave out query strings.
 
-To add a free check form to another website, copy [distribution/embed-form.html](distribution/embed-form.html). A [preview](distribution/embed-preview.html) shows the form.
+## Add a free check box to your site
+
+Paste this HTML into your website to give visitors a free indexing check. When they enter a URL, the form sends them to the free PatchCrawl checker. It works without JavaScript.
+
+```html
+<form action="https://patchcrawl.withgrokbot.workers.dev/quick-check" method="get" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;max-width:640px;font:16px/1.4 system-ui,sans-serif">
+  <label style="flex:1 1 240px">Check any public page for free
+    <input name="url" type="text" inputmode="url" autocomplete="url" maxlength="2000" required placeholder="https://example.com/" style="display:block;box-sizing:border-box;width:100%;padding:10px;border:1px solid #94a3b8;border-radius:6px;font:inherit">
+  </label>
+  <input type="hidden" name="src" value="embed">
+  <button type="submit" style="padding:11px 16px;border:0;border-radius:6px;background:#0f766e;color:#fff;font:inherit;cursor:pointer">Check indexing free</button>
+</form>
+```
+
+You can also [preview and copy the form on PatchCrawl](https://patchcrawl.withgrokbot.workers.dev/embed) or use [distribution/embed-form.html](distribution/embed-form.html).
+
 
 ## Development
 
