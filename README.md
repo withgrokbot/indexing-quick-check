@@ -4,6 +4,8 @@ Free indexing checks for one public URL, as a command-line tool and a GitHub Act
 
 [Run this check in your CI](https://github.com/marketplace/actions/patchcrawl-indexing-quick-check) with the GitHub Action on GitHub Marketplace.
 
+Or [check example.com in your browser for free](https://patchcrawl.withgrokbot.workers.dev/quick-check?url=https%3A%2F%2Fexample.com%2F&src=readme).
+
 Paste a URL and, in a few seconds, get six checks. Each one is marked **pass** or **problem**, with the evidence and a one-line fix.
 
 ## Quick start with GitHub Actions
@@ -169,6 +171,18 @@ Outputs: `problems` (number of problems), `passed` (number of passes) and `resul
 ## Full report
 
 The quick check looks at one URL. For a crawl of up to 100 pages with copy-paste fixes, see [PatchCrawl](https://patchcrawl.withgrokbot.workers.dev/) or run the online check at [patchcrawl.withgrokbot.workers.dev/quick-check](https://patchcrawl.withgrokbot.workers.dev/quick-check).
+
+## Shareable links and embed form
+
+To share a link that checks a specific public page, URL-encode that page and use it as the value of the url parameter:
+
+```text
+https://patchcrawl.withgrokbot.workers.dev/quick-check?url=https%3A%2F%2Fexample.com%2F&src=readme
+```
+
+The CLI and GitHub Action print a link for the checked page. Like the rest of their output, these links leave out query strings.
+
+To add a free check form to another website, copy [distribution/embed-form.html](distribution/embed-form.html). A [preview](distribution/embed-preview.html) shows the form.
 
 ## Development
 

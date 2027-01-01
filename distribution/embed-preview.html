@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PatchCrawl embed form preview</title>
+</head>
+<body style="margin:24px;font:16px/1.5 system-ui,sans-serif;color:#0f172a">
+  <h1>Embed form preview</h1>
+  <p>Other sites can paste the form below to send visitors to the free PatchCrawl checker. No JavaScript is required.</p>
+<form action="https://patchcrawl.withgrokbot.workers.dev/quick-check" method="get" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;max-width:640px;font:16px/1.4 system-ui,sans-serif">
+  <label style="flex:1 1 240px">Check any public page for free
+    <input name="url" type="text" inputmode="url" autocomplete="url" maxlength="2000" required placeholder="https://example.com/" style="display:block;box-sizing:border-box;width:100%;padding:10px;border:1px solid #94a3b8;border-radius:6px;font:inherit">
+  </label>
+  <input type="hidden" name="src" value="embed">
+  <button type="submit" style="padding:11px 16px;border:0;border-radius:6px;background:#0f766e;color:#fff;font:inherit;cursor:pointer">Check indexing free</button>
+</form>
+
+  <h2>Copyable HTML</h2>
+  <pre style="white-space:pre-wrap;overflow-wrap:anywhere;background:#f8fafc;border:1px solid #e2e8f0;padding:12px;border-radius:8px"><code>&lt;form action="https://patchcrawl.withgrokbot.workers.dev/quick-check" method="get" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;max-width:640px;font:16px/1.4 system-ui,sans-serif"&gt;
+  &lt;label style="flex:1 1 240px"&gt;Check any public page for free
+    &lt;input name="url" type="text" inputmode="url" autocomplete="url" maxlength="2000" required placeholder="https://example.com/" style="display:block;box-sizing:border-box;width:100%;padding:10px;border:1px solid #94a3b8;border-radius:6px;font:inherit"&gt;
+  &lt;/label&gt;
+  &lt;input type="hidden" name="src" value="embed"&gt;
+  &lt;button type="submit" style="padding:11px 16px;border:0;border-radius:6px;background:#0f766e;color:#fff;font:inherit;cursor:pointer"&gt;Check indexing free&lt;/button&gt;
+&lt;/form&gt;
+</code></pre>
+</body>
+</html>
